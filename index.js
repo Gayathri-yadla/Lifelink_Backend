@@ -5,11 +5,14 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 require('dotenv').config();
 
-// Import Services & Routes
+// Import Services
 const { initSocket } = require('./services/socketService');
+
+// Import Routes
 const authRoutes = require('./routes/authRoutes');
-const requestRoutes = require('./routes/requestRoutes'); // Now active!
-const trackingRoutes = require('./routes/trackingRoutes'); // New tracking routes
+const requestRoutes = require('./routes/requestRoutes');
+const trackingRoutes = require('./routes/trackingRoutes');
+const donorRoutes = require('./routes/donorRoutes');
 
 const app = express();
 const server = http.createServer(app);
@@ -19,15 +22,16 @@ const io = new Server(server, {
     cors: {
         origin: process.env.CLIENT_URL || 'http://localhost:5173',
         methods: ['GET', 'POST', 'PUT'],
-        credentials:true
+        credentials: true
     }
 });
 
 // Pass the `io` instance to our socket service
 initSocket(io);
+
 // 2. Middleware
 app.use(cors({
-    origin: ['http://localhost:5173', 'http://localhost:3000'], // Match the frontend URL
+    origin: ['http://localhost:5173', 'http://localhost:3000'],
     credentials: true
 }));
 
@@ -41,7 +45,8 @@ mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/lifelink')
 // 4. API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/request', requestRoutes); 
-app.use('/api/tracking', trackingRoutes); 
+app.use('/api/tracking', trackingRoutes);
+app.use('/api/donor', donorRoutes);
 
 // 5. Start Server
 const PORT = process.env.PORT || 5000;

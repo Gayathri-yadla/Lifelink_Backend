@@ -52,7 +52,6 @@ const acceptRequest = async (req, res) => {
 // @desc    Update Donor Live Location (Pinged every 10-15 seconds by Donor App)
 // @route   POST /api/tracking/update
 // @access  Private (Donor Only)
-const DonorProfile = require('../models/Donormodel');
 
 const updateLocation = async (req, res) => {
   try {
@@ -84,6 +83,19 @@ const updateLocation = async (req, res) => {
   }
 };
 
-module.exports = { updateLocation };
+const getDonorProfile = async (req, res) => {
+    try {
+        const donor = await DonorProfile.findOne({ userId: req.user._id }).populate('userId', 'name');
+        res.status(200).json(donor);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
 
-module.exports = { acceptRequest, updateLocation };
+const toggleAvailability = async (req, res) => {
+    const donor = await DonorProfile.findOne({ userId: req.user._id });
+    donor.isAvailable = !donor.isAvailable;
+    await donor.save();
+    res.json({ isAvailable: donor.isAvailable });
+};
+module.exports = { getDonorProfile, acceptRequest, updateLocation ,toggleAvailability};
