@@ -1,9 +1,9 @@
 const express = require('express');
 const router = express.Router();
-const { protect, authorize } = require('../middleware/authMIddleware');
-const { updateLocation } = require('../controllers/donorResponseController');
+const { protect, authorize } = require('../middleware/authMiddleware');
+const { updateLocation } = require('../controllers/trackingController');
 
-// Donor continuously posts location updates here
+// Donor posts location updates here
 router.post('/update', protect, authorize('Donor'), updateLocation);
 
 module.exports = router;

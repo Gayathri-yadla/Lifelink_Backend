@@ -52,25 +52,38 @@ const acceptRequest = async (req, res) => {
 // @desc    Update Donor Live Location (Pinged every 10-15 seconds by Donor App)
 // @route   POST /api/tracking/update
 // @access  Private (Donor Only)
+const DonorProfile = require('../models/Donormodel');
+
 const updateLocation = async (req, res) => {
-    try {
-        const { longitude, latitude } = req.body;
-        const donor = await DonorProfile.findOne({ userId: req.user._id });
+  try {
+    const { longitude, latitude } = req.body;
 
-        if (!donor) return res.status(404).json({ message: 'Donor profile not found' });
-
-        // 1. Update Redis generic live map (if they are available)
-        if (donor.isAvailable) {
-            await updateDonorLiveLocation(donor._id, longitude, latitude);
-        }
-
-        // 2. If they are currently servicing a request, we might want to emit this specific coordinate to the hospital directly via Socket.IO
-        // io.to(hospitalRoom).emit('donor_location_update', { longitude, latitude });
-
-        res.status(200).json({ message: 'Location updated successfully' });
-    } catch (error) {
-        res.status(500).json({ message: 'Error updating location', error: error.message });
+    if (!longitude || !latitude) {
+      return res.status(400).json({ message: "Coordinates are required." });
     }
+
+    // Update the donor's location in the database
+    const updatedDonor = await DonorProfile.findOneAndUpdate(
+      { userId: req.user._id },
+      { 
+        homeLocation: { 
+          type: 'Point', 
+          coordinates: [parseFloat(longitude), parseFloat(latitude)] 
+        } 
+      },
+      { new: true }
+    );
+
+    if (!updatedDonor) {
+      return res.status(404).json({ message: "Donor profile not found." });
+    }
+
+    res.status(200).json({ message: "Location updated successfully." });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
 };
+
+module.exports = { updateLocation };
 
 module.exports = { acceptRequest, updateLocation };

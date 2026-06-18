@@ -8,25 +8,36 @@ const { notifyDonors } = require('../services/socketService');
 
 // @desc    Create emergency blood request & find initial donors
 // @route   POST /api/request/create
-// @access  Private (Hospital & Donor)
+// @access  Private (Hospital)
 const createEmergencyRequest = async (req, res) => {
   try {
-    const { patientName, bloodGroup, unitsRequired, urgencyLevel,operationTime, longitude, latitude } = req.body;
+    // 1. Destructure payload to match EmergencyRequestModal.jsx structure
+    const { 
+      patientName, 
+      bloodGroup, 
+      unitsRequired, 
+      urgencyLevel, 
+      operationTime, 
+      hospitalLocation 
+    } = req.body;
 
-    // 1. Validate incoming GPS coordinates
-    if (!longitude || !latitude) {
+    // 2. Validate coordinates from the nested object
+    if (!hospitalLocation || !hospitalLocation.coordinates || hospitalLocation.coordinates.length !== 2) {
         return res.status(400).json({ message: "Emergency coordinates (longitude, latitude) are required." });
     }
+    
+    // hospitalLocation.coordinates is [lng, lat]
+    const [longitude, latitude] = hospitalLocation.coordinates;
     const emergencyCoords = [parseFloat(longitude), parseFloat(latitude)];
 
-    // 2. Determine Requester Name dynamically
-    let requesterName = req.user.name; // Default to the User's name
+    // 3. Determine Requester Name
+    let requesterName = req.user.name; 
     if (req.user.role === 'Hospital') {
         const hospital = await HospitalProfile.findOne({ userId: req.user._id });
         if (hospital) requesterName = hospital.hospitalName;
     }
 
-    // 3. Create the Request in MongoDB
+    // 4. Create the Request in MongoDB
     const newRequest = await EmergencyRequest.create({
       requesterId: req.user._id,
       requesterName: requesterName,
@@ -34,57 +45,47 @@ const createEmergencyRequest = async (req, res) => {
       bloodGroup,
       unitsRequired,
       urgencyLevel,
-      operationTime,
+      operationTime, // Already converted to ISO string in the frontend
       location: { type: 'Point', coordinates: emergencyCoords },
       status: 'Searching',
       radiusTier: 3
     });
 
-    // 4. Search Redis using the dynamically provided emergency coordinates
+    // 5. Search Redis
     const nearbyDonors = await findNearbyLiveDonors(emergencyCoords[0], emergencyCoords[1], 3);
-    console.log("📍 Raw Redis Output:", nearbyDonors);
-
-    const donorIds = nearbyDonors.map(d => d.member || d.value || (typeof d === 'string' ? d : null)).filter(id => id !== null);
     
-    // 5. FILTER: Check Blood Group, Availability
-    // (Ensure we don't ping the user who is actually requesting the blood!)
+    const donorIds = nearbyDonors
+        .map(d => (typeof d === 'object' ? d.member : d))
+        .filter(id => id !== null);
+    
+    // 6. FILTER: Check Blood Group and Availability
     const eligibleDonors = await DonorProfile.find({
-        _id: { $in: donorIds }, 
-        userId: { $ne: req.user._id }, // Exclude the requester themselves
+        userId: { $in: donorIds, $ne: req.user._id }, 
         bloodGroup: bloodGroup,
-        isAvailable: true
-    }).populate('userId', 'name phone email fcmToken');
+        isAvailable: true // Ensure this field exists in your schema
+    }).populate('userId', 'name phone email');
     
-    console.log("👤 Mongo Found Profiles:", eligibleDonors.length);
-
-    // 6. ETA & SORTING
+    // 7. ETA & SORTING
     const donorsWithETA = await getTrafficETA(emergencyCoords, eligibleDonors);
 
-    donorsWithETA.sort((a, b) => {
-        if (a.durationSeconds !== b.durationSeconds) return a.durationSeconds - b.durationSeconds; 
-        return b.reliabilityScore - a.reliabilityScore;
-    });
-
+    donorsWithETA.sort((a, b) => a.durationSeconds - b.durationSeconds);
     const topDonorsToPing = donorsWithETA.slice(0, 5);
 
-    // 7. NOTIFY (Passing requesterName instead of hospitalName so the email reads correctly)
+    // 8. NOTIFY
     notifyDonors(topDonorsToPing, { ...newRequest.toObject(), hospitalName: requesterName });
     
     res.status(201).json({
       message: 'Emergency request active. Searching for donors.',
       requestId: newRequest._id,
-      pingedDonorsCount: topDonorsToPing.length,
-      pingedDonors: topDonorsToPing.map(d => ({ donorId: d._id, name: d.userId.name, eta: d.etaText }))
+      pingedDonorsCount: topDonorsToPing.length
     });
 
   } catch (error) {
+    console.error("Controller Error:", error);
     res.status(500).json({ message: 'Server Error processing emergency request', error: error.message });
   }
 };
 
-// @desc    Get all active requests created by the logged-in user
-// @route   GET /api/request/my-requests
-// @access  Private (Hospital & Donor)
 const getMyRequests = async (req, res) => {
     try {
         const requests = await EmergencyRequest.find({ requesterId: req.user._id }).sort({ createdAt: -1 });
@@ -93,5 +94,23 @@ const getMyRequests = async (req, res) => {
         res.status(500).json({ message: 'Server Error fetching requests', error: error.message });
     }
 }
+const getRadarData = async (req, res) => {
+    try {
+        const request = await EmergencyRequest.findById(req.params.requestId);
+        
+        if (!request) {
+            return res.status(404).json({ message: "Emergency request not found" });
+        }
 
-module.exports = { createEmergencyRequest, getMyRequests };
+        // Fetch donors who matched the criteria for this request
+        // We will improve this filter as we build the "Accept" logic
+        const donors = await DonorProfile.find({
+            bloodGroup: request.bloodGroup
+        }).populate('userId', 'name phone');
+        
+        res.status(200).json({ request, donors });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+module.exports = { createEmergencyRequest, getMyRequests,getRadarData };
